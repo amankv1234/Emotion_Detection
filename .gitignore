@@ -1,0 +1,40 @@
+# Python Virtual Environment
+venv/
+env/
+.venv/
+ENV/
+*.pyc
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyTorch Checkpoints & Large Model Weights (>100MB exceeds GitHub limit)
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.ckpt
+*.onnx
+
+# Raw Multi-Gigabyte Datasets and Archives
+Dataset/
+dataset/
+*.tar.gz
+*.tar
+*.gz
+*.zip
+*.rar
+*.7z
+
+# Temporary and local test files
+temp_input.wav
+*.log
+.system_generated/
+.antigravity/
+.cache/
+
+# IDE / OS specific files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
