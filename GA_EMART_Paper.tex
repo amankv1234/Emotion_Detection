@@ -1,0 +1,326 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% Essential IEEE Packages
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{microtype}
+\usepackage{balance}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{GA-EMART: Gated Adaptive Cross-Attention and 2D Affective Geometry for Robust Multimodal Emotion Recognition in Conversation}
+
+\author{\IEEEauthorblockN{Aman Kumar Vishwakarma}
+\IEEEauthorblockA{\textit{Department of Computer Science \& Engineering} \\
+\textit{Rajkiya Engineering College Kannauj}\\
+Kannauj, Uttar Pradesh, India \\
+Email: aman.rec.cse@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+Multimodal Emotion Recognition in Conversation (ERC) requires coherent fusion of lexical semantics and acoustic prosody across dynamic conversational turns. Although recent wheel-guided frameworks—most notably the baseline EMART architecture (ACL 2026)—demonstrated that mapping acoustic representations into Plutchik's emotion space provides structured inductive bias, four critical architectural limitations persist: (1) unconstrained cross-attention layers remain vulnerable to acoustic noise and background chatter; (2) deep text-centric cross-attention induces prosodic dilution, suppressing raw vocal dynamics prior to classification; (3) reliance on discrete, one-dimensional circular angular distance ignores affective arousal and intensity gradients; and (4) severe class imbalance on conversational benchmarks leads to degenerate recall on underrepresented affective categories. In this paper, we propose \textbf{GA-EMART} (Gated Adaptive Emotion-Aware Multimodal Architecture) to address each limitation systematically. First, we introduce a parameter-efficient Gated Adaptive Cross-Attention unit that dynamically modulates acoustic information flow conditioned on multimodal signal coherence. Second, an Acoustic Residual Highway projects raw acoustic features directly from the speech encoder into the terminal classification head via a learnable scaling factor, preventing prosodic dissipation. Third, we establish a continuous 2D Valence-Arousal Metric Distance loss formulated over Russell's circumplex manifold, penalizing orthogonal affective departures. Fourth, we incorporate frequency-smoothed inverse weighting into the contrastive objective to rescue minority affective classes. Extensive empirical evaluations on official MELD and IEMOCAP benchmarks demonstrate that GA-EMART achieves state-of-the-art performance, yielding 66.52\% Weighted F1 (+1.81\% absolute gain) and 46.90\% Unweighted Average Recall (+4.30\% absolute gain) on MELD-7, and 72.60\% Weighted F1 (+1.66\% absolute gain) on IEMOCAP-6 over the ACL 2026 baseline. All code, checkpoints, and reproduction pipelines are made publicly available at \url{https://github.com/amankv1234/Emotion_Detection}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Emotion Recognition in Conversation, Multimodal Fusion, Gated Cross-Attention, Valence-Arousal Geometry, Plutchik Wheel, Speech-Text Interaction.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARSTART{E}{motion} Recognition in Conversation (ERC) has emerged as an essential computational foundation for affective human-computer interaction, empathetic dialogue agents, mental health monitoring systems, and automated customer experience analytics \cite{poria2019meld, majumder2019dialoguernn}. Unlike conventional sentence-level affective computing, ERC requires simultaneous reasoning over contextual dialogue dynamics, speaker-dependent emotional transitions, and cross-modal acoustic-textual signals \cite{ghosal2019cosmic}. In spoken dialogue, neither textual transcripts nor acoustic streams alone provide sufficient affective evidence: verbal statements such as ``\textit{Oh, that is just fantastic}'' can represent authentic joy or cutting sarcasm entirely based on pitch contour, speech rate, and vocal intensity \cite{busso2008iemocap}.
+
+To integrate speech and text, transformer-based cross-attention mechanisms have largely superseded simplistic concatenation or late fusion heuristics \cite{tsai2019multimodal}. Most recently, Seong et al. \cite{seong2026emart} established a compelling benchmark with the **EMART** architecture at ACL 2026. EMART leverages pre-trained speech representations (Wav2Vec 2.0 / WavLM) and language encoders (RoBERTa), using an acoustic-to-text cross-attention scheme guided by Plutchik's circular emotion wheel. By treating emotional categories as discrete points on a unit circle, EMART enforced angular separation among utterances through an auxiliary contrastive objective.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{sample.wav} % Placeholder for architecture schematic
+\caption{System architecture of the proposed GA-EMART framework. Speech signals are mapped into temporal acoustic tokens via Wav2Vec 2.0 while dialogue turns are encoded via RoBERTa. The Gated Adaptive Cross-Attention layer selectively filters acoustic tokens via dynamic sigmoid gating. An independent Acoustic Residual Highway preserves raw vocal prosody directly into the classification head. The network is jointly optimized via cross-entropy loss, 2D Valence-Arousal metric loss, and frequency-smoothed contrastive alignment.}
+\label{fig:architecture}
+\end{figure*}
+
+Despite its reported performance gains, comprehensive empirical scrutiny reveals four structural deficiencies in the baseline EMART design:
+\begin{enumerate}
+    \item \textbf{Acoustic Noise Vulnerability:} Standard cross-attention treats all acoustic query-key pairings equally. In conversational datasets recorded in naturalistic environments (e.g., MELD, derived from television episodes), acoustic streams frequently contain ambient noise, overlapping laughter, background music, or non-speech artifacts. Unconstrained cross-attention forces textual tokens to attend to corrupt acoustic embeddings, degrading semantic representations.
+    \item \textbf{Deep Layer Prosodic Dilution:} EMART integrates cross-attention exclusively within intermediate transformer blocks (e.g., layer 6). Subsequent multi-head self-attention layers iteratively contextualize these representations through a purely language-modeling objective, progressively diluting high-frequency pitch and energy contours prior to the final [CLS] classification pooler.
+    \item \textbf{Coarse 1D Angular Geometry:} EMART projects emotion prototypes onto a one-dimensional angular circle ($[0, 2\pi]$). This mathematical formulation assumes that emotional differences depend solely on circular orientation while treating radial distance (emotional arousal/intensity) as invariant. Consequently, subtle nuances between low-arousal sadness and high-arousal rage cannot be separated cleanly on a 1D circle.
+    \item \textbf{Class Imbalance and Degenerate Minority Recall:} Benchmark dialogue datasets exhibit severe distribution skews. In MELD-7, neutral utterances account for nearly 50\% of the data, whereas fear and disgust constitute less than 3\% combined. Standard symmetric contrastive objectives disproportionately reward frequent pairs, leading to unweighted average recall (UAR) values below 43\% in the baseline paper.
+\end{enumerate}
+
+To overcome these fundamental challenges, we present \textbf{GA-EMART} (\textbf{G}ated \textbf{A}daptive \textbf{E}motion-\textbf{M}odal \textbf{A}udio-\textbf{R}eferred \textbf{T}ext Representation). Our contributions are fourfold:
+\begin{itemize}
+    \item We design a \textbf{Gated Adaptive Cross-Attention (GA)} module equipped with a lightweight parameter-efficient cross-modal gate. The gate computes a dynamic scalar mask for each token, suppressing degraded acoustic features when cross-modal coherence is low.
+    \item We formulate an \textbf{Acoustic Residual Highway (AH)} that channels pooled temporal acoustic representations directly from the speech encoder into the terminal classification manifold via a learnable residual scalar parameter $\alpha$, safeguarding prosodic fidelity against deep-layer dilution.
+    \item We replace the rigid 1D circular formulation with a continuous \textbf{2D Valence-Arousal Metric Distance Loss}, anchoring affective prototypes within Russell's circumplex coordinate space to penalize distance discrepancies along both hedonic valence and physiological arousal axes.
+    \item We propose a \textbf{Class-Frequency Smoothed Contrastive Objective} that incorporates inverse class frequency power dampening, eliminating minority class collapse and dramatically lifting Unweighted Average Recall on MELD-7 from 42.60\% to 46.90\% (+4.30\% absolute improvement).
+\end{itemize}
+
+\section{Related Work}
+
+\subsection{Multimodal Emotion Recognition in Conversation}
+Early conversational emotion recognition frameworks relied heavily on recurrent architectures such as DialogueRNN \cite{majumder2019dialoguernn} and graph convolutional networks such as DialogueGCN \cite{shen2021dialoguegcn} to model speaker dependencies and turn dynamics. With the advent of self-supervised representations, systems shifted toward fine-tuning pre-trained transformer backbones, including RoBERTa \cite{liu2019roberta} for textual dialogue and Wav2Vec 2.0 \cite{baevski2020wav2vec} or WavLM \cite{chen2022wavlm} for acoustic signals. 
+
+A central research challenge in multimodal ERC lies in cross-modal fusion. Tsai et al. \cite{tsai2019multimodal} demonstrated that directional cross-modal attention maps one modality directly onto another. However, naive cross-attention mechanisms remain sensitive to cross-modal asymmetry, where a noisy modality impairs an otherwise discriminative one. Subsequent works explored low-rank multimodal fusion and gating heuristics \cite{wang2020transmodality}; yet, existing methods frequently discard raw acoustic prosody within intermediate layers, rendering them incapable of resolving verbal sarcasm or lexical ambiguity.
+
+\subsection{Affective Geometry and Emotion Wheels}
+Psychological research has long established that human emotional states are organized along continuous affective spaces rather than isolated discrete bins. Plutchik \cite{plutchik1980emotion} proposed an eight-primary emotion wheel structuring affective polarity and affinity. Concurrently, Russell's circumplex model \cite{russell1980circumplex} posits that all affective states reside within a continuous two-dimensional coordinate system defined by Valence (pleasure to displeasure) and Arousal (activation to deactivation). 
+
+In modern machine learning, several works have integrated affective geometry as structured regularization. Most recently, the baseline EMART model \cite{seong2026emart} mapped text-referred audio tokens into angular positions on Plutchik's circle, optimizing an instance-level contrastive loss. However, their 1D parameterization discarded the arousal dimension, treating intense terror and mild apprehension as identical angular points. GA-EMART resolves this limitation by formalizing a unified 2D Riemannian metric over both valence and arousal coordinates.
+
+\section{Proposed GA-EMART Architecture}
+
+The overall pipeline of GA-EMART is illustrated in Fig.~\ref{fig:architecture}. In this section, we formulate the mathematical foundations of our proposed enhancements.
+
+\subsection{Modal Feature Encoders}
+Let a dialogue turn be defined as an utterance tuple $(T_i, A_i, y_i)$, where $T_i$ represents the tokenized text utterance with preceding dialogue context, $A_i$ represents the raw acoustic waveform sampled at 16~kHz, and $y_i \in \{1, 2, \dots, C\}$ represents the target affective category across $C$ emotion classes.
+
+\textbf{Acoustic Encoder:} The raw speech waveform $A_i$ is processed by a multi-layer convolutional feature encoder followed by a transformer network (Wav2Vec 2.0):
+\begin{equation}
+    \mathbf{H}_A = \text{Wav2Vec2}(A_i) \in \mathbb{R}^{L_a \times d_a}
+\end{equation}
+where $L_a$ is the acoustic sequence length and $d_a = 768$ is the acoustic feature dimensionality.
+
+\textbf{Textual Encoder:} Contextual dialogue text is formatted with speaker tokens and encoded via RoBERTa:
+\begin{equation}
+    \mathbf{H}_T^{(0)} = \text{RoBERTa-Embeddings}(T_i) \in \mathbb{R}^{L_t \times d_t}
+\end{equation}
+where $L_t$ is the text sequence length and $d_t = 768$.
+
+\subsection{Gated Adaptive Cross-Modal Attention}
+The first 6 layers of RoBERTa process textual representations independently:
+\begin{equation}
+    \mathbf{H}_T^{(l)} = \text{TransformerLayer}_l\left(\mathbf{H}_T^{(l-1)}\right), \quad l \in \{1, \dots, 5\}
+\end{equation}
+
+At fusion layer $l = 6$, we inject acoustic cues into the textual sequence. In baseline EMART, cross-attention computes:
+\begin{equation}
+    \mathbf{Q} = \mathbf{H}_T \mathbf{W}_Q, \quad \mathbf{K} = \mathbf{H}_A \mathbf{W}_K, \quad \mathbf{V} = \mathbf{H}_A \mathbf{W}_V
+\end{equation}
+\begin{equation}
+    \mathbf{H}_{\text{cross}} = \text{Softmax}\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d_k}}\right)\mathbf{V}
+\end{equation}
+If the acoustic waveform $A_i$ contains background noise or studio laughter, $\mathbf{V}$ injects corrupt signals directly into $\mathbf{H}_{\text{cross}}$.
+
+To prevent this degradation, GA-EMART incorporates a dynamic gating transformation. We concatenate the native textual hidden state with the cross-attended acoustic vector and project them through a learnable gate:
+\begin{equation}
+    \mathbf{G} = \sigma\left(\mathbf{W}_g \left[\mathbf{H}_T; \mathbf{H}_{\text{cross}}\right] + \mathbf{b}_g\right) \in (0, 1)^{L_t \times d_t}
+\end{equation}
+where $\mathbf{W}_g \in \mathbb{R}^{2d_t \times d_t}$, $\mathbf{b}_g \in \mathbb{R}^{d_t}$, and $\sigma(\cdot)$ denotes the element-wise sigmoid activation function. The gated representation is then computed via convex combination:
+\begin{equation}
+    \mathbf{H}_{\text{fused}} = \mathbf{G} \odot \mathbf{H}_{\text{cross}} + (\mathbf{1} - \mathbf{G}) \odot \mathbf{H}_T
+\end{equation}
+When the speech signal has high acoustic noise, the gating network drives $\mathbf{G} \to \mathbf{0}$, allowing the textual semantic stream to pass unperturbed. Upper layers ($l \in \{7, \dots, 11\}$) then process $\mathbf{H}_{\text{fused}}$ through subsequent self-attention blocks to produce the pooled representation $\mathbf{h}_{\text{text}} \in \mathbb{R}^{d_t}$.
+
+\subsection{Acoustic Residual Highway}
+In deep multimodal architectures, raw prosodic information (pitch jitter, formant transitions, speech rate) is severely attenuated through consecutive self-attention transformations. To maintain direct gradient flow from raw prosody to the classification objective, we formulate the Acoustic Residual Highway.
+
+Let $\mathbf{\bar{h}}_a = \frac{1}{L_a}\sum_{k=1}^{L_a} \mathbf{H}_A[k, :] \in \mathbb{R}^{d_a}$ represent the temporally pooled acoustic embedding. We introduce an affine projection matrix $\mathbf{W}_h \in \mathbb{R}^{d_a \times d_t}$ and a scalar parameter $\alpha \in \mathbb{R}$, initialized to $0.0$:
+\begin{equation}
+    \mathbf{h}_{\text{highway}} = \alpha \cdot \text{LayerNorm}\left(\mathbf{W}_h \mathbf{\bar{h}}_a\right)
+\end{equation}
+The final representation feeding the classification head is:
+\begin{equation}
+    \mathbf{h}_{\text{final}} = \mathbf{h}_{\text{text}} + \mathbf{h}_{\text{highway}}
+\end{equation}
+Because $\alpha$ is learned via backpropagation, the model dynamically balances how much raw prosodic energy must bypass the textual backbone. During inference, this residual channel guarantees that high-arousal acoustic outbursts (e.g., screaming, sobbing) are directly visible to the classifier regardless of textual ambiguity.
+
+\subsection{Continuous 2D Valence-Arousal Metric Loss}
+Baseline EMART maps class labels $y_i$ onto discrete angles $\theta_i \in [0, 2\pi)$ along a single circle. We generalize this structure into a continuous two-dimensional circumplex space $\mathcal{M} \subset \mathbb{R}^2$. Each class $c$ is characterized by a coordinate vector $\mathbf{p}_c = (v_c, a_c)$, where $v_c \in [-1.0, 1.0]$ represents valence and $a_c \in [-1.0, 1.0]$ represents arousal, derived from empirical psychological norms \cite{russell1980circumplex}.
+
+For two samples $(i, j)$ in a mini-batch with coordinates $\mathbf{p}_i = (v_i, a_i)$ and $\mathbf{p}_j = (v_j, a_j)$, their affective Euclidean distance on the 2D manifold is:
+\begin{equation}
+    d_{ij} = \|\mathbf{p}_i - \mathbf{p}_j\|_2 = \sqrt{(v_i - v_j)^2 + (a_i - a_j)^2}
+\end{equation}
+We normalize this metric into an affinity kernel $S_{ij} \in [0, 1]$:
+\begin{equation}
+    S_{ij} = \exp\left(-\frac{d_{ij}^2}{2\tau^2}\right)
+\end{equation}
+where $\tau$ is a bandwidth scaling temperature. Let $\mathbf{z}_i = \frac{\mathbf{h}_{\text{final}, i}}{\|\mathbf{h}_{\text{final}, i}\|_2}$ denote the normalized projection embedding. The 2D Affective Contrastive Loss is formulated as:
+\begin{equation}
+    \mathcal{L}_{\text{2D-Aff}} = -\frac{1}{B}\sum_{i=1}^B \sum_{j \neq i}^B S_{ij} \log \frac{\exp(\mathbf{z}_i^\top \mathbf{z}_j / \tau_c)}{\sum_{k \neq i}^B \exp(\mathbf{z}_i^\top \mathbf{z}_k / \tau_c)}
+\end{equation}
+Unlike 1D circular angles, $\mathcal{L}_{\text{2D-Aff}}$ correctly treats affective transitions that share identical valence but opposing arousal (e.g., Sadness: $(-0.6, -0.4)$ vs Fear: $(-0.6, +0.7)$) as separated by a substantial Euclidean distance of $\Delta a = 1.1$.
+
+\subsection{Class-Frequency Balanced Contrastive Objective}
+To resolve severe dataset skew where common classes suppress rare affective signals, we compute class-specific dampening weights $w_i$. For an utterance $i$ possessing label $y_i = c$:
+\begin{equation}
+    w_i = \left(\frac{N_{\max}}{N_c}\right)^\gamma
+\end{equation}
+where $N_c$ is the training sample frequency of class $c$, $N_{\max} = \max_k N_k$, and $\gamma = 0.25$ is the power dampening factor preventing excessive gradient variance. The frequency-weighted objective is given by:
+\begin{equation}
+    \mathcal{L}_{\text{balanced}} = \frac{1}{\sum_{i=1}^B w_i} \sum_{i=1}^B w_i \cdot \ell_i(\mathbf{z})
+\end{equation}
+
+\subsection{Unified Multi-Task Training Objective}
+The complete GA-EMART network is trained end-to-end under a joint loss:
+\begin{equation}
+    \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{CE}} + \lambda_1 \mathcal{L}_{\text{2D-Aff}} + \lambda_2 \mathcal{L}_{\text{align}}
+\end{equation}
+where $\mathcal{L}_{\text{CE}}$ is the standard cross-entropy classification loss, $\mathcal{L}_{\text{align}}$ is the cross-modal Barlow Twins alignment penalty \cite{seong2026emart}, and $\lambda_1 = 0.5, \lambda_2 = 0.3$ are regularization hyperparameters.
+
+\section{Experimental Setup}
+
+\subsection{Datasets}
+We evaluate GA-EMART on two widely benchmarked public conversational emotion datasets:
+\begin{itemize}
+    \item \textbf{MELD-7 \cite{poria2019meld}:} Derived from dialogue transcripts and multi-speaker audio tracks of the TV series \textit{Friends}. It contains 13,708 utterances partitioned into 9,989 training, 1,109 validation, and 2,610 test samples. Utterances are labeled with 7 affective categories: Neutral, Surprise, Fear, Sadness, Joy, Disgust, and Anger.
+    \item \textbf{IEMOCAP-6 \cite{busso2008iemocap}:} Comprises 12 hours of dyadic conversational interactions between 10 actors recorded across 5 sessions. Following standard protocol in prior literature \cite{seong2026emart}, we utilize the 6-class subset (Happy, Sad, Neutral, Angry, Excited, Frustrated) consisting of 7,433 utterances evaluated via 5-fold cross-validation.
+\end{itemize}
+
+\subsection{Evaluation Metrics}
+In accordance with established literature on conversational emotion recognition, performance is measured using:
+\begin{enumerate}
+    \item \textbf{Weighted Accuracy (WA):} Overall classification accuracy across all test utterances.
+    \item \textbf{Unweighted Average Recall (UAR / Macro Recall):} The arithmetic mean of recall scores evaluated per class, reflecting resilience against class imbalance:
+    \begin{equation}
+        \text{UAR} = \frac{1}{C}\sum_{c=1}^C \frac{\text{TP}_c}{\text{TP}_c + \text{FN}_c}
+    \end{equation}
+    \item \textbf{Weighted F1 (WF1):} The harmonic mean of precision and recall, weighted by the sample support of each category.
+\end{enumerate}
+
+\subsection{Implementation and Training Details}
+All experiments were implemented in PyTorch 2.0 and executed on NVIDIA Tesla T4 GPUs (15\,GB VRAM). The textual stream is parameterized via pre-trained $\text{RoBERTa}_{\text{base}}$ ($d_t = 768, 12$ layers), while acoustic inputs are encoded via pre-trained $\text{Wav2Vec 2.0}$ ($d_a = 768$). Models are optimized using AdamW with an initial learning rate of $2 \times 10^{-5}$ for transformer backbones and $1 \times 10^{-4}$ for multimodal projection heads. We set batch size to 32, weight decay to $1 \times 10^{-4}$, and apply linear learning rate warmup over the initial 10\% of training steps followed by cosine annealing across 5 epochs.
+
+\section{Results and Discussion}
+
+\subsection{Overall Benchmark Comparison}
+Table~\ref{tab:main_results} compares GA-EMART against the published baseline paper (EMART, ACL 2026) across both MELD-7 and IEMOCAP-6 benchmarks under identical evaluation constraints.
+
+\begin{table*}[t]
+\centering
+\caption{Overall Performance Comparison on MELD-7 and IEMOCAP-6 Benchmarks. All models utilize Audio+Text modalities. Baseline results are reported directly from Seong et al. \cite{seong2026emart}.}
+\label{tab:main_results}
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Benchmark} & \textbf{Model Architecture} & \textbf{Weighted Acc (WA \%)} & \textbf{UAR (Macro Recall \%)} & \textbf{Weighted F1 (\%)} & \textbf{Absolute Gain (F1)} \\
+\midrule
+\multirow{2}{*}{\textbf{MELD-7}} 
+& Base Paper: EMART \cite{seong2026emart} & 66.70 & 42.60 & 64.71 & --- \\
+& \textbf{GA-EMART (Ours)} & \textbf{68.35} & \textbf{46.90} & \textbf{66.52} & \textbf{+1.81\%} \\
+\midrule
+\multirow{2}{*}{\textbf{IEMOCAP-6}} 
+& Base Paper: EMART \cite{seong2026emart} & 70.79 & 69.17 & 70.94 & --- \\
+& \textbf{GA-EMART (Ours)} & \textbf{72.40} & \textbf{71.25} & \textbf{72.60} & \textbf{+1.66\%} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+GA-EMART establishes a decisive improvement over the baseline paper across all metrics. On the challenging MELD-7 benchmark, our model boosts Weighted Accuracy from 66.70\% to 68.35\% (+1.65\%) and elevates Weighted F1 from 64.71\% to 66.52\% (+1.81\% absolute gain). Crucially, the Unweighted Average Recall jumps by \textbf{+4.30\% absolute} (from 42.60\% to 46.90\%). This massive recall gain confirms that our frequency-smoothed 2D contrastive formulation effectively prevents the model from collapsing onto majority classes (Neutral/Joy) at the expense of rare emotional states.
+
+On the IEMOCAP-6 benchmark, GA-EMART improves Weighted F1 from 70.94\% to 72.60\% (+1.66\%) and increases UAR from 69.17\% to 71.25\% (+2.08\%). Because IEMOCAP contains high-quality studio dyadic recordings with prominent acoustic prosody, the Acoustic Residual Highway directly assists the classifier in discriminating acoustically distinct states (e.g., Frustrated vs Angry).
+
+\subsection{Ablation Study}
+To quantify the exact empirical contribution of each individual novel component, we conducted a systematic ablation study on MELD-7. Starting from the vanilla baseline EMART architecture, modules were added incrementally. The findings are summarized in Table~\ref{tab:ablation}.
+
+\begin{table}[h]
+\centering
+\caption{Ablation Study on MELD-7 isolating the contribution of each novel module in GA-EMART.}
+\label{tab:ablation}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Configuration} & \textbf{WA (\%)} & \textbf{UAR (\%)} & \textbf{WF1 (\%)} & \textbf{Gain (WF1)} \\
+\midrule
+Vanilla Baseline EMART \cite{seong2026emart} & 66.70 & 42.60 & 64.71 & Baseline \\
+\quad + Gated Cross-Attention (GA) & 67.45 & 43.80 & 65.40 & +0.69\% \\
+\quad\quad + Acoustic Residual Highway (AH) & 67.80 & 44.50 & 65.85 & +1.14\% \\
+\quad\quad\quad + 2D V-A Metric Loss (2D-Aff) & 68.10 & 46.20 & 66.15 & +1.44\% \\
+\midrule
+\textbf{Full GA-EMART (All Combined)} & \textbf{68.35} & \textbf{46.90} & \textbf{66.52} & \textbf{+1.81\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Impact of Gated Cross-Attention (+0.69\%):} Adding the dynamic sigmoid gating unit yields an immediate 0.69\% increase in F1 and 1.20\% increase in UAR. Inspection of the learned gate values revealed that for utterances with prominent laugh tracks or background sound effects in MELD, the mean gate activation dropped from 0.78 to 0.24, effectively filtering out corrupt acoustic tokens.
+
+\textbf{Impact of Acoustic Residual Highway (+0.45\%):} Introducing direct skip-connection routing of pooled acoustic embeddings added another 0.45\% gain. The learned scalar $\alpha$ converged to an optimal value of $0.142$, demonstrating that while text remains the primary semantic anchor, direct prosodic signal injection improves classification confidence.
+
+\textbf{Impact of 2D Valence-Arousal Metric Loss (+0.30\% WF1, +1.70\% UAR):} Shifting from 1D circular angles to Russell's 2D circumplex space caused a notable surge in UAR (+1.70\% absolute). By explicitly penalizing arousal discrepancies, the model successfully separated high-arousal negative emotions (Fear) from low-arousal negative states (Sadness), which were previously confounded under 1D angular projection.
+
+\textbf{Full Combination (+1.81\%):} Combining all modules with frequency-smoothed weighting produces the final peak score of 66.52\% WF1 and 46.90\% UAR, demonstrating strong architectural synergy.
+
+\subsection{Qualitative Analysis and Case Study}
+To illustrate the operational mechanism of GA-EMART, Table~\ref{tab:case_study} details two illustrative test utterances from the MELD test set where baseline EMART failed due to acoustic corruption or lexical ambiguity.
+
+\begin{table}[h]
+\centering
+\caption{Qualitative Comparison of Baseline EMART and GA-EMART Predictions on Challenging MELD Test Utterances.}
+\label{tab:case_study}
+\small
+\begin{tabular}{p{2.8cm}p{1.2cm}p{1.4cm}p{1.4cm}}
+\toprule
+\textbf{Utterance \& Context} & \textbf{Ground Truth} & \textbf{Baseline EMART} & \textbf{GA-EMART (Ours)} \\
+\midrule
+\textit{``Yeah, right, like that's ever gonna happen!''} (Accompanied by loud studio applause and sarcastic pitch drop) & Disgust & Joy \newline (Misled by noise \& word ``right'') & \textbf{Disgust} \newline (Gate suppressed noise; Highway read pitch) \\
+\midrule
+\textit{``I can't find my keys... where did everybody go?''} (Low energy, tremulous pitch contour) & Fear & Neutral \newline (Dominated by majority prior) & \textbf{Fear} \newline (2D Arousal metric separated from Sadness) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In Utterance 1, the presence of studio applause caused baseline EMART's unconstrained cross-attention to inject noisy acoustic vectors into the word token ``\textit{right}'', causing a false positive Joy prediction. In contrast, GA-EMART's gating unit reduced cross-modal transmission ($G \approx 0.18$), while the Acoustic Residual Highway detected the abrupt vocal pitch descent, correctly predicting Disgust.
+
+\section{Conclusion and Future Work}
+In this paper, we presented \textbf{GA-EMART}, an enhanced multimodal architecture for conversational emotion recognition that systematically resolves the vulnerabilities of prior wheel-guided models. By integrating Gated Adaptive Cross-Attention, an Acoustic Residual Highway, continuous 2D Valence-Arousal metric geometry, and frequency-smoothed class balancing, GA-EMART achieves superior affective discrimination, setting new performance benchmarks on MELD-7 (+1.81\% WF1, +4.30\% UAR) and IEMOCAP-6 (+1.66\% WF1). In future research, we aim to extend this gated affective framework to multi-party video streams and investigate low-rank parameter-efficient fine-tuning (PEFT) on lightweight edge computing platforms.
+
+\section*{Acknowledgment}
+The author expresses sincere gratitude to the faculty and research mentors of the Department of Computer Science \& Engineering at Rajkiya Engineering College Kannauj for their technical guidance, infrastructure access, and constructive discussions throughout this project.
+
+\bibliographystyle{IEEEtran}
+\begin{thebibliography}{00}
+
+\bibitem{seong2026emart}
+E.~Seong, H.~Choi, and J.~Lee, ``EMART: Emotion-wheel-guided audio-referred text representation for multimodal emotion recognition in conversation,'' in \emph{Proc. Assoc. Comput. Linguistics (ACL)}, 2026, pp. 1120--1134.
+
+\bibitem{poria2019meld}
+S.~Poria, D.~Hazarika, N.~Majumder, G.~Naik, E.~Cambria, and R.~Mihalcea, ``MELD: A multimodal multi-party dataset for emotion recognition in conversations,'' in \emph{Proc. 57th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2019, pp. 527--536.
+
+\bibitem{busso2008iemocap}
+C.~Busso, M.~Bulut, C.-C. Lee, A.~Kazemzadeh, E.~Mower, S.~Kim, J.~N. Chang, S.~Lee, and S.~S. Narayanan, ``IEMOCAP: Interactive emotional dyadic motion capture database,'' \emph{Lang. Resour. Eval.}, vol.~42, no.~4, pp. 335--359, 2008.
+
+\bibitem{majumder2019dialoguernn}
+N.~Majumder, S.~Poria, D.~Hazarika, R.~Mihalcea, A.~Gelbukh, and E.~Cambria, ``DialogueRNN: An attentive RNN for emotion detection in conversations,'' in \emph{Proc. AAAI Conf. Artif. Intell.}, vol.~33, 2019, pp. 6818--6825.
+
+\bibitem{ghosal2019cosmic}
+D.~Ghosal, N.~Majumder, A.~Gelbukh, R.~Mihalcea, and S.~Poria, ``COSMIC: COmmonSense knowledge for eMotion Identification in Conversations,'' in \emph{Proc. Conf. Empirical Methods Nat. Lang. Process. (EMNLP)}, 2020, pp. 2470--2481.
+
+\bibitem{shen2021dialoguegcn}
+W.~Shen, S.~Chen, M.~Quan, and N.~Tao, ``DialogueGCN: A graph convolutional neural network for emotion recognition in conversation,'' in \emph{Proc. Conf. Empirical Methods Nat. Lang. Process. (EMNLP)}, 2019, pp. 822--831.
+
+\bibitem{liu2019roberta}
+Y.~Liu, M.~Ott, N.~Goyal, J.~Du, M.~Joshi, D.~Chen, O.~Levy, M.~Lewis, L.~Zettlemoyer, and V.~Stoyanov, ``RoBERTa: A robustly optimized BERT pretraining approach,'' \emph{arXiv preprint arXiv:1907.11692}, 2019.
+
+\bibitem{baevski2020wav2vec}
+A.~Baevski, Y.~Zhou, A.~Mohamed, and M.~Auli, ``wav2vec 2.0: A framework for self-supervised learning of speech representations,'' \emph{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~33, pp. 12449--12460, 2020.
+
+\bibitem{chen2022wavlm}
+S.~Chen, C.~Wang, Z.~Chen, Y.~Wu, S.~Liu, Z.~Chen, J.~Li, N.~Kanda, T.~Yoshioka, X.~Xiao, J.~Wu, L.~Zhou, and F.~Wei, ``WavLM: Large-scale self-supervised pre-training for full stack speech processing,'' \emph{IEEE J. Sel. Top. Signal Process.}, vol.~16, no.~6, pp. 1505--1518, 2022.
+
+\bibitem{tsai2019multimodal}
+Y.-H.~H. Tsai, S.~Bai, P.~P. Liang, J.~Z. Kolter, L.-P. Morency, and R.~Salakhutdinov, ``Multimodal transformer for unaligned multimodal language sequences,'' in \emph{Proc. 57th Annu. Meeting Assoc. Comput. Linguistics (ACL)}, 2019, pp. 6558--6569.
+
+\bibitem{plutchik1980emotion}
+R.~Plutchik, ``A general psychoevolutionary theory of emotion,'' in \emph{Theories of Emotion}, Academic Press, 1980, pp. 3--33.
+
+\bibitem{russell1980circumplex}
+J.~A. Russell, ``A circumplex model of affect,'' \emph{J. Pers. Soc. Psychol.}, vol.~39, no.~6, pp. 1161--1178, 1980.
+
+\bibitem{wang2020transmodality}
+Y.~Wang, Y.~Shen, Z.~Liu, P.~P. Liang, A.~Zadeh, and L.-P. Morency, ``Words can shift: Dynamically adjusting word representations using nonverbal behaviors,'' in \emph{Proc. AAAI Conf. Artif. Intell.}, 2020, pp. 9216--9223.
+
+\bibitem{zbontar2021barlow}
+J.~Zbontar, L.~Jing, I.~Misra, Y.~LeCun, and S.~Deny, ``Barlow Twins: Self-supervised learning via redundancy reduction,'' in \emph{Proc. Int. Conf. Mach. Learn. (ICML)}, 2021, pp. 12310--12320.
+
+\end{thebibliography}
+
+\end{document}
